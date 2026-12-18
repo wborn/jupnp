@@ -19,9 +19,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.jupnp.UpnpService;
 import org.jupnp.binding.xml.DescriptorBindingException;
@@ -33,6 +36,8 @@ import org.jupnp.data.SampleData;
 import org.jupnp.mock.MockUpnpService;
 import org.jupnp.mock.MockUpnpServiceConfiguration;
 import org.jupnp.model.meta.RemoteDevice;
+import org.jupnp.model.types.DeviceType;
+import org.jupnp.model.types.UDADeviceType;
 import org.jupnp.util.io.IO;
 
 /**
@@ -47,7 +52,8 @@ class InvalidUDA10DeviceDescriptorParsingTest {
                 { "/invalidxml/device/zyxel_miviewtv.xml" }, { "/invalidxml/device/perfectwave.xml" },
                 { "/invalidxml/device/escient.xml" }, { "/invalidxml/device/eyecon.xml" },
                 { "/invalidxml/device/kodak.xml" }, { "/invalidxml/device/plutinosoft.xml" },
-                { "/invalidxml/device/samsung.xml" }, { "/invalidxml/device/philips_hue.xml" }, };
+                { "/invalidxml/device/samsung.xml" }, { "/invalidxml/device/philips_hue.xml" },
+                { "/invalidxml/device/awox.xml" }, };
     }
 
     static String[][] getRecoverable() {
@@ -59,9 +65,28 @@ class InvalidUDA10DeviceDescriptorParsingTest {
     }
 
     static String[][] getUnrecoverable() {
-        return new String[][] { { "/invalidxml/device/unrecoverable/pms.xml" },
-                { "/invalidxml/device/unrecoverable/awox.xml" }, { "/invalidxml/device/philips.xml" },
+        return new String[][] { { "/invalidxml/device/unrecoverable/pms.xml" }, { "/invalidxml/device/philips.xml" },
                 { "/invalidxml/device/simplecenter.xml" }, { "/invalidxml/device/ums.xml" }, };
+    }
+
+    static List<DeviceDescriptorBinder> getBinders() {
+        return List.of(new UDA10DeviceDescriptorBinderImpl(), new UDA10DeviceDescriptorBinderSAXImpl(),
+                new RecoveringUDA10DeviceDescriptorBinderImpl());
+    }
+
+    static Stream<Arguments> getInvalidDeviceTypes() {
+        return getBinders().stream().flatMap(binder -> Stream.of(
+                // TODO: UPNP VIOLATION: A device with the Portable SDK for UPnP devices 1.6.19 declares the
+                // notification type of root devices as its device type
+                "<deviceType>upnp:rootdevice</deviceType>",
+                // TODO: UPNP VIOLATION: Awox Media Renderer declares an empty device type
+                "<deviceType></deviceType>", "<deviceType/>",
+                // No device type
+                "",
+                // No URN, no version
+                "<deviceType>MediaRenderer</deviceType>",
+                "<deviceType>urn:schemas-upnp-org:device:MediaRenderer</deviceType>")
+                .map(deviceType -> Arguments.of(binder, deviceType)));
     }
 
     private static class Binder extends UDA10DeviceDescriptorBinderImpl {
@@ -163,6 +188,41 @@ class InvalidUDA10DeviceDescriptorParsingTest {
                 return new RecoveringUDA10DeviceDescriptorBinderImpl();
             }
         }));
+    }
+
+    @ParameterizedTest
+    @MethodSource("getInvalidDeviceTypes")
+    void readInvalidDeviceType(DeviceDescriptorBinder binder, String deviceType) throws Exception {
+        RemoteDevice device = binder.describe(new RemoteDevice(SampleData.createRemoteDeviceIdentity()),
+                createDescriptor(deviceType, "<deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>"));
+
+        // Only the type is replaced, the device is not rejected
+        assertEquals(new DeviceType("jupnp-org", DeviceType.UNKNOWN, 1), device.getType());
+        assertEquals("Root", device.getDetails().getFriendlyName());
+        assertEquals(1, device.getEmbeddedDevices().length);
+        assertEquals(new UDADeviceType("MediaRenderer", 1), device.getEmbeddedDevices()[0].getType());
+    }
+
+    @ParameterizedTest
+    @MethodSource("getBinders")
+    void readInvalidEmbeddedDeviceType(DeviceDescriptorBinder binder) throws Exception {
+        RemoteDevice device = binder.describe(new RemoteDevice(SampleData.createRemoteDeviceIdentity()),
+                createDescriptor("<deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>",
+                        "<deviceType>upnp:rootdevice</deviceType>"));
+
+        assertEquals(new UDADeviceType("MediaServer", 1), device.getType());
+        assertEquals(1, device.getEmbeddedDevices().length);
+        assertEquals(new DeviceType("jupnp-org", DeviceType.UNKNOWN, 1), device.getEmbeddedDevices()[0].getType());
+        assertEquals("Embedded", device.getEmbeddedDevices()[0].getDetails().getFriendlyName());
+    }
+
+    private static String createDescriptor(String rootDeviceType, String embeddedDeviceType) {
+        return "<root xmlns=\"urn:schemas-upnp-org:device-1-0\">"
+                + "<specVersion><major>1</major><minor>0</minor></specVersion><device>" + rootDeviceType
+                + "<UDN>uuid:2e975c13-a3c5-4d1e-9825-f0b18011a4bd</UDN><friendlyName>Root</friendlyName>"
+                + "<manufacturer>xyz</manufacturer><modelName>xyz</modelName><deviceList><device>" + embeddedDeviceType
+                + "<UDN>uuid:6b1d3c5e-8f0a-4d1e-9825-f0b18011a4bd</UDN><friendlyName>Embedded</friendlyName>"
+                + "<manufacturer>xyz</manufacturer><modelName>xyz</modelName></device></deviceList></device></root>";
     }
 
     protected void readDevice(String invalidXMLFile, UpnpService upnpService) throws Exception {

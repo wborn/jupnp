@@ -23,6 +23,7 @@ import java.util.Deque;
 import java.util.List;
 
 import org.jupnp.model.Constants;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.ValidationError;
 import org.jupnp.model.ValidationException;
 import org.jupnp.model.meta.Device;
@@ -35,7 +36,9 @@ import org.jupnp.model.meta.UDAVersion;
 import org.jupnp.model.types.DLNACaps;
 import org.jupnp.model.types.DLNADoc;
 import org.jupnp.model.types.DeviceType;
+import org.jupnp.model.types.InvalidValueException;
 import org.jupnp.model.types.UDN;
+import org.jupnp.util.SpecificationViolationReporter;
 
 /**
  * @author Christian Bauer
@@ -48,6 +51,9 @@ public class MutableDevice {
      * recursively and validated once per level.
      */
     public static final int MAX_EMBEDDED_DEVICE_DEPTH = 16;
+
+    // Not in the namespace of the UPnP Forum, the type must not be mistaken for a standardized one
+    private static final DeviceType UNKNOWN_DEVICE_TYPE = new DeviceType("jupnp-org", DeviceType.UNKNOWN);
 
     public UDN udn;
     public MutableUDAVersion udaVersion = new MutableUDAVersion();
@@ -121,8 +127,30 @@ public class MutableDevice {
         return new UDAVersion(udaVersion.major, udaVersion.minor);
     }
 
+    /**
+     * Creates the type of the device from the type declared in its descriptor.
+     * <p>
+     * A device is not rejected because of its type: when the descriptor declares no type, or one that can't be parsed,
+     * the violation is reported and the device gets the type <code>urn:jupnp-org:device:UNKNOWN:1</code>.
+     * </p>
+     *
+     * @return The device type, never <code>null</code>.
+     */
     public DeviceType createDeviceType() {
-        return DeviceType.valueOf(deviceType);
+        if (deviceType != null) {
+            try {
+                return DeviceType.valueOf(deviceType);
+            } catch (InvalidValueException e) {
+                // Reported below
+            }
+        }
+
+        // TODO: UPNP VIOLATION: Awox Media Renderer declares an empty device type
+        // TODO: UPNP VIOLATION: A device with the Portable SDK for UPnP devices 1.6.19 declares the notification type
+        // of root devices as its device type: upnp:rootdevice
+        SpecificationViolationReporter.report("Replacing invalid device type '{}' of device {} with: {}",
+                ModelUtil.toDiagnosticString(deviceType), ModelUtil.toDiagnosticString(udn), UNKNOWN_DEVICE_TYPE);
+        return UNKNOWN_DEVICE_TYPE;
     }
 
     public DeviceDetails createDeviceDetails(URL baseURL) {

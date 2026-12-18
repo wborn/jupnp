@@ -245,6 +245,9 @@ The following implementations are bundled with jUPnP Core for device descriptor 
     </dd>
 </dl>
 
+None of these binders rejects a device because it declares no device type, or one that can't be parsed.
+Such a device gets the device type `urn:jupnp-org:device:UNKNOWN:1`.
+
 The following implementations are bundled with jUPnP Core for service descriptor binding:
 
 <dl>
